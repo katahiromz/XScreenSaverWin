@@ -1,7 +1,7 @@
 # ChangeLog
 
 - Version 0.88
-    - Fixed noof screensaver.
+    - Fixed flickering of noof screensaver.
     - Improved startwars screensaver text rendering.
     - Improved multi-monitor support.
 - Version 0.87
