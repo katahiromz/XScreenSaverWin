@@ -414,8 +414,16 @@ draw_noof (ModeInfo *mi)
   if (mi->fps_p) do_fps (mi);
   glFinish();
 
-  if (dbuf_p)
+  if (dbuf_p) {
     glXSwapBuffers(MI_DISPLAY(mi), MI_WINDOW(mi));
+    /* This hack never clears the screen, so each frame builds on the last.
+       The back buffer is undefined after a swap, which causes flickering;
+       copy the frame just shown back into it. */
+    glReadBuffer(GL_FRONT);
+    glRasterPos2f(0.0, 0.0);
+    glCopyPixels(0, 0, MI_WIDTH(mi), MI_HEIGHT(mi), GL_COLOR);
+    glReadBuffer(GL_BACK);
+  }
 }
 
 
