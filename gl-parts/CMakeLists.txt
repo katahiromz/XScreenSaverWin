@@ -64,3 +64,6 @@ add_library(gl-parts STATIC
     whale.c)
 
 target_include_directories(gl-parts PRIVATE include ../gle/glextrusion/src)
+
+add_executable(texfont-test EXCLUDE_FROM_ALL ../tests/texfont-test.c)
+target_link_libraries(texfont-test gl-parts common ${OPENGL_LIBRARIES})

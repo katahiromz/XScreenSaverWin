@@ -40,6 +40,7 @@
 
 #include "starwars.h"
 #define DELAY 40000
+#define DEF_FONT "Arial Bold 72"
 
 #define DEFAULTS "*delay:    40000     \n" \
 		 "*showFPS:  False     \n" \
@@ -58,7 +59,7 @@
 
 #include <ctype.h>
 
-char *font = "Arial 30";
+char *font = DEF_FONT;
 char *textMode = "file";
 char *textLiteral = "";
 char *textFile = "starwars.txt";
@@ -88,15 +89,6 @@ int relaunchDelay = 4;
 #define DEF_FADE       "True"
 #define DEF_TEXTURES   "True"
 #define DEF_DEBUG      "False"
-
-/* Utopia 800 needs 64 512x512 textures (4096x4096 bitmap).
-   Utopia 720 needs 16 512x512 textures (2048x2048 bitmap).
-   Utopia 480 needs 16 512x512 textures (2048x2048 bitmap).
-   Utopia 400 needs  4 512x512 textures (1024x1024 bitmap).
-   Utopia 180 needs  1 512x512 texture.
-   Times  240 needs  1 512x512 texture.
- */
-#define DEF_FONT       "-*-utopia-bold-r-normal-*-*-720-*-*-*-*-iso8859-1"
 
 #define TAB_WIDTH        8
 
@@ -197,7 +189,7 @@ static argtype vars[] = {
   {&fade_p,         "fade",      "Boolean",    DEF_FADE,      t_Bool},
   {&textures_p,     "textures",  "Boolean",    DEF_TEXTURES,  t_Bool},
   {&debug_p,        "debug",     "Boolean",    DEF_DEBUG,     t_Bool},
-  {&font, "font", NULL, "Arial 30", t_String},
+  {&font, "font", NULL, DEF_FONT, t_String},
   {&textMode, "textMode", NULL, "file", t_String},
   {&textLiteral, "textLiteral", NULL, DEF_TEXT, t_String},
   {&textFile, "textFile", NULL, "starwars.txt", t_String},
@@ -741,7 +733,7 @@ init_sws (ModeInfo *mi)
   if (textures_p)
     {
       int cw, lh;
-      sc->texfont = load_texture_font (MI_DISPLAY(mi), "font");
+      sc->texfont = load_texture_font (MI_DISPLAY(mi), font);
       cw = texture_string_width (sc->texfont, "n", &lh);
       sc->char_width = cw;
       font_height = lh;
