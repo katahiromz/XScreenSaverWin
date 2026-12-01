@@ -775,7 +775,7 @@ BOOL ss_init(HWND hwnd)
         ss.height = cy;
 
         if (!CreatePrimaryWindow(x, y, cx, cy) ||
-            !CreateSecondaryWindows())
+            (ss.screen_mode == SMODE_DUPLICATE && !CreateSecondaryWindows()))
         {
             assert(0);
             return FALSE;
