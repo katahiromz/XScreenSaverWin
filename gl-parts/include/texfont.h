@@ -15,10 +15,8 @@
 
 typedef struct texture_font_data texture_font_data;
 
-/* Loads the font named by the X resource "res" and returns
-   a texture-font object.
-*/
-extern texture_font_data *load_texture_font (Display *, char *res);
+/* Loads the named font and returns a texture-font object. */
+extern texture_font_data *load_texture_font (Display *, const char *name);
 
 /* Width of the string in pixels.
  */

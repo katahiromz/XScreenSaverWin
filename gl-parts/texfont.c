@@ -59,6 +59,8 @@ struct texture_font_data {
   Display *dpy;
   XFontStruct *font;
   int cell_width, cell_height;  /* maximal charcell */
+  int cell_left, cell_ascent;   /* cell bounds relative to glyph origin */
+  int advance[256];
   int tex_width, tex_height;    /* size of each texture */
 
   int grid_mag;			/* 1,  2,  4, or 8 */
@@ -67,6 +69,8 @@ struct texture_font_data {
   GLuint texid[64];		/* must hold ntextures */
 };
 
+#define GLYPH_PADDING 4
+#define GLYPH_MARGIN 2
 
 /* return the next larger power of 2. */
 static int
@@ -173,11 +177,9 @@ bitmap_to_texture (Display *dpy, Pixmap p, Visual *visual, int *wP, int *hP)
 }
 
 
-/* Loads the font named by the X resource "res" and returns
-   a texture-font object.
-*/
+/* Loads the named font and returns a texture-font object. */
 texture_font_data *
-load_texture_font (Display *dpy, char *res)
+load_texture_font (Display *dpy, const char *res)
 {
   Screen *screen = DefaultScreenOfDisplay (dpy);
   Window root = RootWindowOfScreen (screen);
@@ -245,16 +247,62 @@ load_texture_font (Display *dpy, char *res)
   font = 0;
 
   data = (texture_font_data *) calloc (1, sizeof(*data));
+  if (!data)
+    {
+      OutputDebugStringA ("texfont: unable to allocate font data\n");
+      exit (1);
+    }
   data->dpy = dpy;
   data->font = f;
+
+  {
+    HDC hdc = CreateCompatibleDC (NULL);
+    HGDIOBJ old_font;
+    int left = 0, right = 0;
+    int ascent = f->ascent, descent = f->descent;
+    int i;
+
+    if (!hdc || !(old_font = SelectObject (hdc, f->fid)) ||
+        old_font == HGDI_ERROR)
+      {
+        OutputDebugStringA ("texfont: unable to select font for measurement\n");
+        exit (1);
+      }
+
+    for (i = 0; i < 256; i++)
+      {
+        const XCharStruct *glyph = &f->per_char[i];
+        char c = (char) i;
+        SIZE size;
+        if (GetTextExtentPoint32A (hdc, &c, 1, &size))
+          data->advance[i] = size.cx;
+        else
+          {
+            OutputDebugStringA ("texfont: using fallback character width\n");
+            data->advance[i] = glyph->width;
+          }
+        if (glyph->lbearing < left) left = glyph->lbearing;
+        if (glyph->rbearing > right) right = glyph->rbearing;
+        if (data->advance[i] > right) right = data->advance[i];
+        if (glyph->ascent > ascent) ascent = glyph->ascent;
+        if (glyph->descent > descent) descent = glyph->descent;
+      }
+    SelectObject (hdc, old_font);
+    DeleteDC (hdc);
+
+    data->cell_left = left - GLYPH_PADDING;
+    data->cell_ascent = ascent + GLYPH_PADDING;
+    data->cell_width = right - left + 2 * GLYPH_PADDING;
+    data->cell_height = ascent + descent + 2 * GLYPH_PADDING;
+  }
 
   /* Figure out how many textures to use.
      E.g., if we need 1024x1024 bits, use four 512x512 textures,
      to be gentle to machines with low texture size limits.
    */
   {
-    int w = to_pow2 (16 * (f->max_bounds.rbearing - f->min_bounds.lbearing));
-    int h = to_pow2 (16 * (f->max_bounds.ascent   + f->max_bounds.descent));
+    int w = to_pow2 (16 * data->cell_width);
+    int h = to_pow2 (16 * data->cell_height);
     int i = (w > h ? w : h);
 
     if      (i <= 512)  data->grid_mag = 1;  /*  1 tex of 16x16 chars */
@@ -284,34 +332,12 @@ load_texture_font (Display *dpy, char *res)
       XGCValues gcv;
       GC gc;
       Pixmap p;
-#if 1
-      int cw, ch, grid_size, w, h;
-#else
-      int cw = f->max_bounds.rbearing - f->min_bounds.lbearing;
-      int ch = f->max_bounds.ascent   + f->max_bounds.descent;
+      int cw = data->cell_width;
+      int ch = data->cell_height;
       int grid_size = (16 / data->grid_mag);
       int w = cw * grid_size;
       int h = ch * grid_size;
-#endif
       int i;
-#if 1
-    {
-        TEXTMETRIC tm;
-        HDC hdc = CreateCompatibleDC(NULL);
-        HGDIOBJ hFontOld = SelectObject(hdc, f->fid);
-        GetTextMetrics(hdc, &tm);
-        SelectObject(hdc, hFontOld);
-        DeleteDC(hdc);
-
-        cw = tm.tmMaxCharWidth;
-        ch = tm.tmHeight;
-        grid_size = (16 / data->grid_mag);
-        w = cw * grid_size;
-        h = ch * grid_size;
-    }
-#endif
-      data->cell_width  = cw;
-      data->cell_height = ch;
 
       p = XCreatePixmap (dpy, root, w, h, xgwa.depth);
       gcv.font = f->fid;
@@ -327,37 +353,9 @@ load_texture_font (Display *dpy, char *res)
           int x = (i % grid_size) * cw;
           int y = (i / grid_size) * ch;
 
-#if 1
-            int lbearing, width, ascent;
-            {
-                SIZE siz;
-                TEXTMETRIC tm;
-                HDC hdc = XCreateDrawableDC_(dpy, p);
-                HGDIOBJ hFontOld = SelectObject(hdc, gc->font);
-                GetTextExtentPoint32A(hdc, &c, 1, &siz);
-                GetTextMetrics(hdc, &tm);
-                lbearing = tm.tmOverhang;
-                SelectObject(hdc, hFontOld);
-                XDeleteDrawableDC_(dpy, p, hdc);
-                width = siz.cx;
-                ascent = tm.tmAscent;
-            }
-#else
-          /* See comment in print_texture_string for bit layout explanation.
-           */
-          int lbearing = (f->per_char && ii >= f->min_char_or_byte2
-                          ? f->per_char[ii - f->min_char_or_byte2].lbearing
-                          : f->min_bounds.lbearing);
-          int ascent   = (f->per_char && ii >= f->min_char_or_byte2
-                          ? f->per_char[ii - f->min_char_or_byte2].ascent
-                          : f->max_bounds.ascent);
-          int width    = (f->per_char && ii >= f->min_char_or_byte2
-                          ? f->per_char[ii - f->min_char_or_byte2].width
-                          : f->max_bounds.width);
-
-#endif
-          if (width == 0) continue;
-          XDrawString (dpy, p, gc, x - lbearing, y + ascent, &c, 1);
+          if (data->advance[ii] == 0) continue;
+          XDrawString (dpy, p, gc, x - data->cell_left,
+                       y + data->cell_ascent, &c, 1);
         }
       XFreeGC (dpy, gc);
 
@@ -441,60 +439,6 @@ texture_string_width (texture_font_data *data, const char *c,
     return siz.cx;
 }
 
-static int get_lbearing(Font font, char c)
-{
-    HDC hdc = CreateCompatibleDC(NULL);
-    HGDIOBJ hFontOld = SelectObject(hdc, font);
-    int n = GetTextCharacterExtra(hdc);
-    SelectObject(hdc, hFontOld);
-    DeleteDC(hdc);
-    return 0;
-}
-
-static int get_rbearing(Font font, char c)
-{
-    SIZE siz;
-    HDC hdc = CreateCompatibleDC(NULL);
-    HGDIOBJ hFontOld = SelectObject(hdc, font);
-    GetTextExtentPoint32A(hdc, &c, 1, &siz);
-    SelectObject(hdc, hFontOld);
-    DeleteDC(hdc);
-    return siz.cx;
-}
-
-static int get_ascent(Font font, char c)
-{
-    TEXTMETRIC tm;
-    HDC hdc = CreateCompatibleDC(NULL);
-    HGDIOBJ hFontOld = SelectObject(hdc, font);
-    GetTextMetrics(hdc, &tm);
-    SelectObject(hdc, hFontOld);
-    DeleteDC(hdc);
-    return tm.tmAscent;
-}
-
-static int get_descent(Font font, char c)
-{
-    TEXTMETRIC tm;
-    HDC hdc = CreateCompatibleDC(NULL);
-    HGDIOBJ hFontOld = SelectObject(hdc, font);
-    GetTextMetrics(hdc, &tm);
-    SelectObject(hdc, hFontOld);
-    DeleteDC(hdc);
-    return tm.tmDescent;
-}
-
-static int get_cwidth(Font font, char c)
-{
-    SIZE siz;
-    HDC hdc = CreateCompatibleDC(NULL);
-    HGDIOBJ hFontOld = SelectObject(hdc, font);
-    GetTextExtentPoint32A(hdc, &c, 1, &siz);
-    SelectObject(hdc, hFontOld);
-    DeleteDC(hdc);
-    return siz.cx;
-}
-
 /* Draws the string in the scene at the current point.
    Newlines, tab stops and subscripts are honored.
  */
@@ -559,89 +503,27 @@ print_texture_string (texture_font_data *data, const char *string)
 # endif /* DO_SUBSCRIPTS */
       else
         {
-          /* For a small font, the texture is divided into 16x16 rectangles
-             whose size are the max_bounds charcell of the font.  Within each
-             rectangle, the individual characters' charcells sit in the upper
-             left.
-
-             For a larger font, the texture will itself be subdivided, to
-             keep the texture sizes small (in that case we deal with, e.g.,
-             4 grids of 8x8 characters instead of 1 grid of 16x16.)
-
-             Within each texture:
-
-               [A]----------------------------
-                |     |           |   |      |
-                |   l |         w |   | r    |
-                |   b |         i |   | b    |
-                |   e |         d |   | e    |
-                |   a |         t |   | a    |
-                |   r |         h |   | r    |
-                |   i |           |   | i    |
-                |   n |           |   | n    |
-                |   g |           |   | g    |
-                |     |           |   |      |
-                |----[B]----------|---|      |
-                |     |   ascent  |   |      |
-                |     |           |   |      |
-                |     |           |   |      |
-                |--------------------[C]     |
-                |         descent            |
-                |                            | cell_width,
-                ------------------------------ cell_height
-
-             We want to make a quad from point A to point C.
-             We want to position that quad so that point B lies at x,y.
-           */
-#if 1
-          int lbearing = get_lbearing(f->fid, c);
-          int rbearing = get_rbearing(f->fid, c);
-          int ascent = get_ascent(f->fid, c);
-          int descent = get_descent(f->fid, c);
-          int cwidth = get_cwidth(f->fid, c);
-#else
-          int lbearing = (f->per_char && c >= f->min_char_or_byte2
-                          ? f->per_char[c - f->min_char_or_byte2].lbearing
-                          : f->min_bounds.lbearing);
-          int rbearing = (f->per_char && c >= f->min_char_or_byte2
-                          ? f->per_char[c - f->min_char_or_byte2].rbearing
-                          : f->max_bounds.rbearing);
-          int ascent   = (f->per_char && c >= f->min_char_or_byte2
-                          ? f->per_char[c - f->min_char_or_byte2].ascent
-                          : f->max_bounds.ascent);
-          int descent  = (f->per_char && c >= f->min_char_or_byte2
-                          ? f->per_char[c - f->min_char_or_byte2].descent
-                          : f->max_bounds.descent);
-          int cwidth   = (f->per_char && c >= f->min_char_or_byte2
-                          ? f->per_char[c - f->min_char_or_byte2].width
-                          : f->max_bounds.width);
-#endif
-
+          int cwidth = data->advance[c];
+          const XCharStruct *glyph = &f->per_char[c];
           unsigned char cc = c % (256 / data->ntextures);
-
           int gs = (16 / data->grid_mag);		  /* grid size */
-
-          int ax = ((int) cc % gs) * data->cell_width;    /* point A */
-          int ay = ((int) cc / gs) * data->cell_height;
-
-          int bx = ax - lbearing;                         /* point B */
-          int by = ay + ascent;
-
-          int cx = bx + rbearing;                         /* point C */
-          int cy = by + descent;
-
-          GLfloat tax = (GLfloat) ax / data->tex_width;  /* tex coords of A */
+          int ax = ((int) cc % gs) * data->cell_width - data->cell_left
+                   + glyph->lbearing - GLYPH_MARGIN;
+          int ay = ((int) cc / gs) * data->cell_height + data->cell_ascent
+                   - glyph->ascent - GLYPH_MARGIN;
+          int cx = ax + glyph->rbearing - glyph->lbearing + 2 * GLYPH_MARGIN;
+          int cy = ay + glyph->ascent + glyph->descent + 2 * GLYPH_MARGIN;
+          GLfloat tax = (GLfloat) ax / data->tex_width;
           GLfloat tay = (GLfloat) ay / data->tex_height;
-
-          GLfloat tcx = (GLfloat) cx / data->tex_width;  /* tex coords of C */
+          GLfloat tcx = (GLfloat) cx / data->tex_width;
           GLfloat tcy = (GLfloat) cy / data->tex_height;
+          GLfloat qx0 = x + glyph->lbearing - GLYPH_MARGIN;
+          GLfloat qy0 = y + glyph->ascent + GLYPH_MARGIN;
+          GLfloat qx1 = x + glyph->rbearing + GLYPH_MARGIN;
+          GLfloat qy1 = y - glyph->descent - GLYPH_MARGIN;
 
-          GLfloat qx0 = x + lbearing;			 /* quad top left */
-          GLfloat qy0 = y + ascent;
-          GLfloat qx1 = qx0 + rbearing - lbearing;       /* quad bot right */
-          GLfloat qy1 = qy0 - (ascent + descent);
-
-          if (cwidth > 0 && c != ' ')
+          if (glyph->rbearing > glyph->lbearing &&
+              glyph->ascent + glyph->descent > 0 && c != ' ')
             {
               int which = c / (256 / data->ntextures);
               if (which >= data->ntextures) abort();

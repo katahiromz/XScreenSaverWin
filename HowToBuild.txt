@@ -5,6 +5,9 @@ Just use CMake. You might have to install CMake into your development environmen
 
 XScreenSaverWin supports build by GCC, Clang, and MSVC.
 
+To check texture font rendering, build the texfont-test target and run
+texfont-test.exe from the build output directory.
+
 The installer source is installer.iss,
 that's an Inno Setup script. Please run Inno Setup after deployment.
 
